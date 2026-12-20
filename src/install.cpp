@@ -1,5 +1,7 @@
 // Per-user installer. Windows supplies both the program and Start menu folders.
 #include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
 #include <ktmw32.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -14,7 +16,6 @@
 #include "identity.h"
 
 #pragma comment(lib, "ktmw32.lib")
-#pragma comment(lib, "version.lib")
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -43,7 +44,7 @@ wstring quote(const wstring& path) {
 }
 
 struct Paths {
-    wstring source, installRoot, programs;
+    wstring installRoot, programs;
     wstring dir = installRoot + L"\\" + id::Name;
     wstring app = dir + L"\\" + appFile;
     wstring uninstaller = dir + L"\\" + removeFile;
@@ -119,16 +120,16 @@ struct File {
     }
 };
 
-// Inspect the actual x64 image and its resources without executing the payload.
-Bytes payload(const wstring& source, PCWSTR name, bool app) {
-    const auto path = source + L"\\" + name;
-    File file;
-    file.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                         FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (file.h == INVALID_HANDLE_VALUE)
-        fail(path);
-    file.verify(path, false);
-    auto bytes = file.read(path);
+// Only the two images built into setup are installed. Never load a sidecar
+// executable from the download folder. Verify the image type before writing.
+Bytes payload(HMODULE module, WORD resource, PCWSTR path) {
+    HRSRC item = FindResourceW(module, MAKEINTRESOURCEW(resource), RT_RCDATA);
+    HGLOBAL block = item ? LoadResource(module, item) : nullptr;
+    const auto* data = block ? static_cast<const BYTE*>(LockResource(block)) : nullptr;
+    const DWORD size = item ? SizeofResource(module, item) : 0;
+    if (!data || size > 32 * 1024 * 1024)
+        fail(path, ERROR_RESOURCE_DATA_NOT_FOUND);
+    Bytes bytes(data, data + size);
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 pe{};
     if (bytes.size() < sizeof dos + sizeof pe)
@@ -145,37 +146,6 @@ Bytes payload(const wstring& source, PCWSTR name, bool app) {
         (pe.FileHeader.Characteristics & IMAGE_FILE_DLL))
         fail(path, ERROR_BAD_EXE_FORMAT);
 
-    DWORD size = GetFileVersionInfoSizeW(path.c_str(), nullptr);
-    if (!size || size > bytes.size())
-        fail(path, ERROR_BAD_EXE_FORMAT);
-    Bytes version(size);
-    if (!GetFileVersionInfoW(path.c_str(), 0, size, version.data()))
-        fail(path);
-    auto matches = [&](PCWSTR field, PCWSTR expected) {
-        void* value{};
-        UINT length{};
-        wstring key = wstring(L"\\StringFileInfo\\040904b0\\") + field;
-        return VerQueryValueW(version.data(), key.c_str(), &value, &length) && value &&
-               length >= wcslen(expected) + 1 &&
-               std::memcmp(value, expected, (wcslen(expected) + 1) * sizeof(wchar_t)) == 0;
-    };
-    if (!matches(L"OriginalFilename", name) || !matches(L"ProductName", id::Name) ||
-        !matches(L"ProductVersion", id::Version))
-        fail(path, ERROR_BAD_EXE_FORMAT);
-    HMODULE image = LoadLibraryExW(path.c_str(), nullptr,
-                                   LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-    if (!image)
-        fail(path);
-    constexpr WORD stamp[]{0x55c1, 0x38a0, 0x4f32, 0x8933, 0xac97, 0x6e12, 0xb7ca, 0x0111};
-    auto resource = FindResourceW(image, MAKEINTRESOURCEW(303), RT_RCDATA);
-    HGLOBAL loaded = resource ? LoadResource(image, resource) : nullptr;
-    const void* data = loaded ? LockResource(loaded) : nullptr;
-    bool valid = app ? (data && SizeofResource(image, resource) == sizeof stamp &&
-                        !std::memcmp(data, stamp, sizeof stamp))
-                     : !resource;
-    FreeLibrary(image);
-    if (!valid)
-        fail(path, ERROR_BAD_EXE_FORMAT);
     return bytes;
 }
 
@@ -263,12 +233,14 @@ struct Key {
     }
     void number(PCWSTR name, DWORD data) { write(name, REG_DWORD, &data, sizeof data); }
 };
-void registerApp(const Paths& p, HKEY root, HANDLE tx, DWORD sizeKiB) {
+void registerApp(const Paths& p, HKEY root, HANDLE tx, DWORD sizeKiB, bool show) {
     Key arp, prefs, run;
     arp.open(root, id::ARP, tx);
     prefs.open(root, id::PrefKey, tx);
-    run.open(root, id::Run, tx, true);
-    run.text(id::Name, p.startup);
+    if (show) {
+        run.open(root, id::Run, tx, true);
+        run.text(id::Name, p.startup);
+    }
     arp.text(L"Owner", id::Owner);
     arp.text(L"InstallLocation", p.dir);
     arp.text(L"UninstallString", quote(p.uninstaller));
@@ -285,12 +257,12 @@ void registerApp(const Paths& p, HKEY root, HANDLE tx, DWORD sizeKiB) {
     prefs.number(L"Corner", 0);
     prefs.number(L"Top", 0);
 }
-void deploy(const Paths& p, HKEY root) {
+void deploy(const Paths& p, HKEY root, bool show, HMODULE module) {
     if (p.startup.size() >= MAX_PATH || p.uninstaller.size() >= MAX_PATH ||
         p.shortcut.size() >= MAX_PATH)
         fail(p.dir, ERROR_FILENAME_EXCED_RANGE);
-    File source, installRoot, programs;
-    source.folder(p.source);
+    File installRoot, programs;
+
     installRoot.folder(p.installRoot);
     programs.folder(p.programs);
     for (const auto* path : {&p.dir, &p.shortcut}) {
@@ -300,10 +272,11 @@ void deploy(const Paths& p, HKEY root) {
         if (code != ERROR_FILE_NOT_FOUND && code != ERROR_PATH_NOT_FOUND)
             fail(*path, code);
     }
-    const Bytes app = payload(p.source, appFile, true);
-    const Bytes remove = payload(p.source, removeFile, false);
+    const Bytes app = payload(module, 201, appFile);
+    const Bytes remove = payload(module, 202, removeFile);
     Transaction tx;
-    registerApp(p, root, tx.handle, static_cast<DWORD>((app.size() + remove.size() + 1023) / 1024));
+    registerApp(p, root, tx.handle, static_cast<DWORD>((app.size() + remove.size() + 1023) / 1024),
+                show);
     File dir, program, uninstaller, link;
     dir.folder(p.dir, true);
     program.create(p.app, app);
@@ -313,47 +286,116 @@ void deploy(const Paths& p, HKEY root) {
     dir.undo = program.undo = uninstaller.undo = link.undo = false;
 }
 #ifndef UAC_SWITCH_INSTALL_TEST
-wstring folder(REFKNOWNFOLDERID id) {
+wstring folder(REFKNOWNFOLDERID id, DWORD flags) {
     PWSTR path{};
-    check(SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &path), L"Known folder");
-    wstring result(path);
+    const HRESULT hr = SHGetKnownFolderPath(id, flags, nullptr, &path);
+    wstring result = path ? path : L"";
     CoTaskMemFree(path);
+    check(hr, L"Windows could not locate a required user folder.");
+    if (result.empty())
+        fail(L"User folder", ERROR_PATH_NOT_FOUND);
     return result;
+}
+
+constexpr wchar_t title[] = L"UAC Switch Setup";
+bool prompt(PCWSTR heading, const wstring& text, PCWSTR action, BOOL* indicator = nullptr) {
+    constexpr int accept = 1010;
+    TASKDIALOG_BUTTON button{accept, action};
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof config;
+    config.hInstance = GetModuleHandleW(nullptr);
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    config.pszWindowTitle = title;
+    config.pszMainIcon = MAKEINTRESOURCEW(101);
+    config.pszMainInstruction = heading;
+    config.pszContent = text.c_str();
+    config.dwCommonButtons = indicator ? TDCBF_CANCEL_BUTTON : TDCBF_CLOSE_BUTTON;
+    config.cButtons = 1;
+    config.pButtons = &button;
+    config.nDefaultButton = accept;
+    if (indicator) {
+        config.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;
+        config.pszVerificationText = L"Show the desktop indicator and start at sign-in";
+    }
+    int answer = 0;
+    const HRESULT hr = TaskDialogIndirect(&config, &answer, nullptr, indicator);
+    if (FAILED(hr) && !indicator) {
+        MessageBoxW(nullptr, text.c_str(), title, MB_OK | MB_ICONINFORMATION);
+        return false;
+    }
+    check(hr, L"Windows could not show the setup window.");
+    return answer == accept;
+}
+
+int report(const Error& e, bool quiet) {
+    if (!quiet) {
+        const bool collision = e.code == ERROR_ALREADY_EXISTS || e.code == ERROR_FILE_EXISTS;
+        wstring text =
+            collision
+                ? L"UAC Switch or one of its files already exists. Uninstall the previous version in Installed apps before installing again. Setup won't overwrite existing files."
+                : L"Setup could not finish. Check that this account can write to its local Programs and Start menu folders.";
+        wchar_t message[512]{};
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, e.code, 0,
+                       message, ARRAYSIZE(message), nullptr);
+        text += L"\n\n" + e.where + L"\n" + message + L" (" + std::to_wstring(e.code) + L")";
+        MessageBoxW(nullptr, text.c_str(), title, MB_OK | MB_ICONWARNING);
+    }
+    return e.code ? static_cast<int>(e.code) : ERROR_INSTALL_FAILURE;
 }
 #endif
 } // namespace
 
 #ifndef UAC_SWITCH_INSTALL_TEST
-int wmain(int argc, wchar_t**) {
-    if (argc != 1)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
+    const bool quiet = wcscmp(args, L"--quiet") == 0;
+    if (*args && !quiet)
         return ERROR_INVALID_PARAMETER;
     try {
         if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))
             fail(L"Library search");
+        INITCOMMONCONTROLSEX common{sizeof common, ICC_STANDARD_CLASSES};
+        if (!InitCommonControlsEx(&common))
+            fail(L"Common controls");
         check(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE), L"COM");
         struct Apartment {
             ~Apartment() { CoUninitialize(); }
         } apartment;
-        wchar_t exe[MAX_PATH]{};
-        DWORD count = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
-        if (!count || count >= ARRAYSIZE(exe))
-            fail(L"Source directory", ERROR_FILENAME_EXCED_RANGE);
-        auto slash = wcsrchr(exe, L'\\');
-        if (!slash)
-            fail(L"Source directory", ERROR_BAD_PATHNAME);
-        *slash = 0;
-        Paths paths{exe, folder(FOLDERID_UserProgramFiles), folder(FOLDERID_Programs)};
-        deploy(paths, HKEY_CURRENT_USER);
+        const Paths paths{folder(FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY),
+                          folder(FOLDERID_Programs, KF_FLAG_DONT_VERIFY)};
+        BOOL indicator = TRUE;
+        if (!quiet &&
+            !prompt(
+                L"Install UAC Switch?",
+                L"Setup will install the app for your Windows account and add it to Start. Your UAC setting will stay the same.\n\n" +
+                    paths.dir,
+                L"Install", &indicator))
+            return ERROR_CANCELLED;
+        // Create the shared per-user roots only after the user accepts.
+        if (paths.installRoot != folder(FOLDERID_UserProgramFiles, KF_FLAG_CREATE) ||
+            paths.programs != folder(FOLDERID_Programs, KF_FLAG_CREATE))
+            fail(L"Windows changed the installation path. Please try again.", ERROR_RETRY);
+        deploy(paths, HKEY_CURRENT_USER, indicator != FALSE, GetModuleHandleW(nullptr));
         SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, paths.shortcut.c_str(), nullptr);
-        std::wprintf(L"Installed %ls\nStart menu shortcut %ls\n", paths.app.c_str(),
-                     paths.shortcut.c_str());
+        if (!quiet &&
+            prompt(
+                L"UAC Switch is installed",
+                L"Find UAC Switch in Start. To keep it on the taskbar, right-click the app and choose Pin to taskbar.",
+                L"Open UAC Switch")) {
+            SHELLEXECUTEINFOW info{};
+            info.cbSize = sizeof info;
+            info.lpFile = paths.app.c_str();
+            info.lpDirectory = paths.dir.c_str();
+            info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+            info.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&info))
+                MessageBoxW(nullptr, L"The app is installed. Open UAC Switch from Start.", title,
+                            MB_OK | MB_ICONINFORMATION);
+        }
         return 0;
     } catch (const Error& e) {
-        std::fwprintf(stderr, L"Install failed at %ls (Windows error %lu / 0x%08lX).\n", e.where.c_str(),
-                      e.code, e.code);
+        return report(e, quiet);
     } catch (...) {
-        std::fwprintf(stderr, L"Install failed unexpectedly.\n");
+        return report({title, ERROR_NOT_ENOUGH_MEMORY}, quiet);
     }
-    return 1;
 }
 #endif

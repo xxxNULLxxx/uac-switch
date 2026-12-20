@@ -8,7 +8,9 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure --no-tests=error
 ```
 
-The tests run without installation, elevation or restart. The policy tests use a temporary, volatile key in the current user's registry and compile out the machine-policy write entry point. The UI tests substitute in-memory operations for elevation, policy changes and restarts. Use a disposable Windows VM for manual installation, removal and restart tests.
+The tests run without a live installation, elevation or restart. The policy tests use a temporary, volatile key in the current user's registry and compile out the machine-policy write entry point. The UI tests substitute in-memory operations for elevation, policy changes and restarts.
+
+The [setup test](tests/setup_tests.cpp) loads the installer as data. It compares both embedded executables with the build outputs and exercises installation and removal under a temporary build directory and a fresh per-user registry subkey. It checks startup opt-in and opt-out, collisions and unrelated file preservation. Use a disposable Windows VM for manual restart testing.
 
 ## Where to make a change
 

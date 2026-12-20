@@ -39,14 +39,23 @@ use_app_resources(uninstaller)
 target_compile_definitions(uninstaller PRIVATE REMOVE_BUILD)
 target_link_libraries(uninstaller PRIVATE advapi32 comctl32 ole32 shell32 user32 uuid)
 
-# This console program looks for both payloads next to its own executable.
-# Building it does not install anything or touch Windows settings.
-add_executable(installer src/install.cpp)
+# Package the two built images into a single setup program. A generated
+# resource per configuration keeps Debug and Release payloads separate.
+set(payloads "${CMAKE_CURRENT_BINARY_DIR}/payloads-$<CONFIG>.rc")
+file(GENERATE OUTPUT "${payloads}.in" CONTENT
+"#pragma code_page(65001)
+201 RCDATA \"$<TARGET_FILE:uac_switch>\"
+202 RCDATA \"$<TARGET_FILE:uninstaller>\"
+")
+add_custom_command(OUTPUT "${payloads}"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${payloads}.in" "${payloads}"
+    DEPENDS uac_switch uninstaller "${payloads}.in"
+    VERBATIM)
+add_executable(installer WIN32 src/install.cpp "${payloads}")
 set_target_properties(installer PROPERTIES OUTPUT_NAME "Install UAC Switch")
 use_app_resources(installer)
 target_compile_definitions(installer PRIVATE INSTALL_BUILD)
-target_link_libraries(installer PRIVATE advapi32 ktmw32 ole32 propsys shell32 uuid version)
-add_dependencies(installer uac_switch uninstaller)
+target_link_libraries(installer PRIVATE advapi32 comctl32 ktmw32 ole32 propsys shell32 uuid)
 
 option(BUILD_TESTING "Build isolated regression tests" OFF)
 if(BUILD_TESTING)

@@ -18,7 +18,7 @@ The installer uses the [Windows per-user Programs folder](https://learn.microsof
 
 Use Windows 11 x64 and Visual Studio 2022 or 2026 with **Desktop development with C++**, a Windows SDK and the C++ CMake tools. Use CMake 3.24 or newer for VS 2022, or [4.2 or newer for VS 2026](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2018%202026.html).
 
-From Developer PowerShell for Visual Studio, build the three executables together. If you downloaded the source ZIP, open the extracted project folder and start with the first `cmake` command.
+From Developer PowerShell for Visual Studio, build the app and setup program together. If you downloaded the source ZIP, open the extracted project folder and start with the first `cmake` command.
 
 ```powershell
 git clone https://github.com/xxxNULLxxx/uac-switch.git
@@ -27,17 +27,19 @@ cmake -S . -B build -A x64
 cmake --build build --config Release --parallel
 ```
 
-Building leaves Windows settings alone. To install for your account, run the following command from the project folder.
+Building leaves Windows settings alone. The single setup file contains the app and uninstaller. You can copy it anywhere or run it directly from the build folder.
 
 ```powershell
 & ".\build\Release\Install UAC Switch.exe"
 ```
 
-1. Open **UAC Switch** from Start. To pin it, right-click the Start result and choose **Pin to taskbar**.
+1. Review the destination, choose whether the desktop indicator should start at sign-in, then select **Install**. Choose **Open UAC Switch** or open it later from Start. To pin it, right-click the Start result and choose **Pin to taskbar**.
 2. You can remove the source and build directories after installation. The Start shortcut, sign-in entry and uninstaller all use the installed copy.
 3. To upgrade, uninstall the old version first. The installer refuses to overwrite an existing installation.
 
-The installer needs the app and uninstaller beside it. It expects local, fixed-drive folders and rejects redirected paths through junctions or symbolic links. Running the app directly from the build directory leaves the installed indicator controls unavailable.
+Setup runs as the current user and requires no administrator rights. For unattended deployment, `--quiet` uses the default indicator and sign-in settings, returns a Windows error code on failure and leaves the app closed. Installation never changes the machine's UAC policy.
+
+The installation and Start menu folders must be on local fixed drives. Setup rejects paths redirected through junctions or symbolic links. Running the app directly from the build directory leaves the installed indicator controls unavailable.
 
 ## Use the indicator
 

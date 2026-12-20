@@ -18,3 +18,11 @@ use_app_resources(dispatch_tests)
 target_compile_options(dispatch_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/wd4505>")
 target_link_libraries(dispatch_tests PRIVATE ${ui_libraries})
 add_test(NAME confirmation_and_cancellation COMMAND dispatch_tests)
+
+# Use the packaged resources with disposable filesystem and registry roots.
+# The test never executes a setup program or edits the real Start menu.
+add_executable(setup_tests setup_tests.cpp remove_fixture.cpp)
+target_link_libraries(setup_tests PRIVATE advapi32 comctl32 ktmw32 ole32 propsys shell32 user32 uuid)
+add_dependencies(setup_tests installer)
+add_test(NAME install_and_remove COMMAND setup_tests
+         "$<TARGET_FILE:installer>" "$<TARGET_FILE:uac_switch>" "$<TARGET_FILE:uninstaller>")
