@@ -116,6 +116,12 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     int result = 0;
     try {
+        require(setupMode(L"\"Install UAC Switch.exe\"   ") == Mode::Interactive, L"Interactive setup");
+        require(setupMode(L"\"Install UAC Switch.exe\" --quiet ") == Mode::Quiet, L"PowerShell launch");
+        require(setupMode(L"setup.exe \"--quiet\"\t") == Mode::Quiet, L"Quoted argument");
+        require(setupMode(L"setup.exe --quiet extra") == Mode::Invalid, L"Extra argument");
+        require(setupMode(L"setup.exe \"\"") == Mode::Invalid, L"Empty argument");
+        require(setupMode(L"setup.exe --other") == Mode::Invalid, L"Unknown argument");
         Fixture fixture;
         fixture.open(argv[1]);
         exercise(fixture, argv[2], argv[3], false);

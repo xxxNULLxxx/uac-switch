@@ -24,6 +24,24 @@ using Bytes = std::vector<BYTE>;
 constexpr wchar_t appFile[] = L"UAC Switch.exe";
 constexpr wchar_t removeFile[] = L"Uninstall UAC Switch.exe";
 constexpr wchar_t description[] = L"View and manage User Account Control settings.";
+enum class Mode { Interactive, Quiet, Invalid };
+
+// Shell launchers may quote an argument or leave whitespace after it.
+// Compare parsed arguments, never the raw tail supplied to wWinMain.
+Mode setupMode(PCWSTR commandLine) {
+    int count = 0;
+    auto args = CommandLineToArgvW(commandLine, &count);
+    if (!args)
+        return Mode::Invalid;
+    Mode mode = Mode::Invalid;
+    if (count == 1)
+        mode = Mode::Interactive;
+    else if (count == 2 && wcscmp(args[1], L"--quiet") == 0)
+        mode = Mode::Quiet;
+    LocalFree(args);
+    return mode;
+}
+
 struct Error {
     wstring where;
     DWORD code;
@@ -346,10 +364,11 @@ int report(const Error& e, bool quiet) {
 } // namespace
 
 #ifndef UAC_SWITCH_INSTALL_TEST
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
-    const bool quiet = wcscmp(args, L"--quiet") == 0;
-    if (*args && !quiet)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    const auto mode = setupMode(GetCommandLineW());
+    if (mode == Mode::Invalid)
         return ERROR_INVALID_PARAMETER;
+    const bool quiet = mode == Mode::Quiet;
     try {
         if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))
             fail(L"Library search");
