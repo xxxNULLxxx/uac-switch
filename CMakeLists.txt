@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(UACSwitch VERSION 1.0.0 LANGUAGES CXX)
+project(UACSwitch VERSION 1.1.0 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
     message(FATAL_ERROR "Use the x64 MSVC toolchain on Windows. For Visual Studio, pass -A x64.")

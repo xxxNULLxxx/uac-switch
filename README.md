@@ -12,13 +12,17 @@ See whether User Account Control (UAC) is active **right now** and whether a dif
 
 ## Build and install
 
+The installer uses the [Windows per-user Programs folder](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid), normally `%LOCALAPPDATA%\Programs\UAC Switch`. It creates a Start menu entry and leaves the desktop free of files and shortcuts.
+
+**Upgrading from 1.0.0?** Unpin the old icon and use Installed Apps to uninstall the desktop version first. Install the new version and pin it from Start. Your UAC policy stays unchanged.
+
 Use Windows 11 x64 and Visual Studio 2022 or 2026 with **Desktop development with C++**, a Windows SDK and the C++ CMake tools. Use CMake 3.24 or newer for VS 2022, or [4.2 or newer for VS 2026](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2018%202026.html).
 
 From Developer PowerShell for Visual Studio, build the three executables together. If you downloaded the source ZIP, open the extracted project folder and start with the first `cmake` command.
 
 ```powershell
 git clone https://github.com/xxxNULLxxx/uac-switch.git
-cd uac-switch
+Set-Location uac-switch
 cmake -S . -B build -A x64
 cmake --build build --config Release --parallel
 ```
@@ -30,7 +34,7 @@ Building leaves Windows settings alone. To install for your account, run the fol
 ```
 
 1. Open **UAC Switch** from Start. To pin it, right-click the Start result and choose **Pin to taskbar**.
-2. Keep the `UAC Switch` folder on your desktop. The Start shortcut, sign-in entry and uninstaller point there. You can remove the source and build directories after installation.
+2. You can remove the source and build directories after installation. The Start shortcut, sign-in entry and uninstaller all use the installed copy.
 3. To upgrade, uninstall the old version first. The installer refuses to overwrite an existing installation.
 
 The installer needs the app and uninstaller beside it. It expects local, fixed-drive folders and rejects redirected paths through junctions or symbolic links. Running the app directly from the build directory leaves the installed indicator controls unavailable.
@@ -51,7 +55,7 @@ The installer needs the app and uninstaller beside it. It expects local, fixed-d
 
 ## What gets installed
 
-The per-user installer places `UAC Switch.exe` and `Uninstall UAC Switch.exe` in the desktop folder and creates a Start menu shortcut. The panel and badge share a process. Windows registry notifications drive status updates. No service, scheduled task or network connection is required.
+The per-user installer places `UAC Switch.exe` and `Uninstall UAC Switch.exe` in the application's own folder under the current user's Programs directory. The panel and badge share a process. Windows registry notifications drive status updates. No service, scheduled task or network connection is required.
 
 | Current-user registry location | Purpose |
 | --- | --- |
@@ -63,7 +67,7 @@ The machine-wide setting is separate. A confirmed policy change updates `EnableL
 
 ## Uninstall
 
-Choose **UAC Switch → Uninstall** in Windows Installed Apps or Control Panel, or open `Uninstall UAC Switch.exe` in the desktop folder. All three routes run the same program.
+Choose **UAC Switch → Uninstall** in Windows Installed Apps or Control Panel, or open `Uninstall UAC Switch.exe` in the installation folder. All three routes run the same program.
 
 The uninstaller closes the app, removes its files, shortcut and registration, and asks Windows to unpin it. If Windows keeps the pin, follow the prompt to unpin it manually. The uninstaller uses a temporary copy to remove itself. It keeps unrelated files and leaves the saved UAC policy **unchanged**, including any pending change.
 

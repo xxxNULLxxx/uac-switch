@@ -1,4 +1,4 @@
-// Per-user installer. The desktop and Start menu locations come from Windows.
+// Per-user installer. Windows supplies both the program and Start menu folders.
 #include <windows.h>
 #include <ktmw32.h>
 #include <shlobj.h>
@@ -43,8 +43,8 @@ wstring quote(const wstring& path) {
 }
 
 struct Paths {
-    wstring source, desktop, programs;
-    wstring dir = desktop + L"\\" + id::Name;
+    wstring source, installRoot, programs;
+    wstring dir = installRoot + L"\\" + id::Name;
     wstring app = dir + L"\\" + appFile;
     wstring uninstaller = dir + L"\\" + removeFile;
     wstring shortcut = programs + L"\\" + id::Name + L".lnk";
@@ -160,7 +160,7 @@ Bytes payload(const wstring& source, PCWSTR name, bool app) {
                std::memcmp(value, expected, (wcslen(expected) + 1) * sizeof(wchar_t)) == 0;
     };
     if (!matches(L"OriginalFilename", name) || !matches(L"ProductName", id::Name) ||
-        !matches(L"ProductVersion", L"1.0.0"))
+        !matches(L"ProductVersion", id::Version))
         fail(path, ERROR_BAD_EXE_FORMAT);
     HMODULE image = LoadLibraryExW(path.c_str(), nullptr,
                                    LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
@@ -274,7 +274,10 @@ void registerApp(const Paths& p, HKEY root, HANDLE tx, DWORD sizeKiB) {
     arp.text(L"UninstallString", quote(p.uninstaller));
     arp.text(L"DisplayIcon", quote(p.app) + L",0");
     arp.text(L"DisplayName", id::Name);
-    arp.text(L"DisplayVersion", L"1.0.0");
+    arp.text(L"DisplayVersion", id::Version);
+    arp.text(L"Publisher", L"xxxNULLxxx");
+    arp.text(L"URLInfoAbout", L"https://github.com/xxxNULLxxx/uac-switch");
+    arp.text(L"HelpLink", L"https://github.com/xxxNULLxxx/uac-switch/issues");
     arp.number(L"NoModify", 1);
     arp.number(L"NoRepair", 1);
     arp.number(L"EstimatedSize", sizeKiB);
@@ -286,9 +289,9 @@ void deploy(const Paths& p, HKEY root) {
     if (p.startup.size() >= MAX_PATH || p.uninstaller.size() >= MAX_PATH ||
         p.shortcut.size() >= MAX_PATH)
         fail(p.dir, ERROR_FILENAME_EXCED_RANGE);
-    File source, desktop, programs;
+    File source, installRoot, programs;
     source.folder(p.source);
-    desktop.folder(p.desktop);
+    installRoot.folder(p.installRoot);
     programs.folder(p.programs);
     for (const auto* path : {&p.dir, &p.shortcut}) {
         if (GetFileAttributesW(path->c_str()) != INVALID_FILE_ATTRIBUTES)
@@ -312,7 +315,7 @@ void deploy(const Paths& p, HKEY root) {
 #ifndef UAC_SWITCH_INSTALL_TEST
 wstring folder(REFKNOWNFOLDERID id) {
     PWSTR path{};
-    check(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &path), L"Known folder");
+    check(SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &path), L"Known folder");
     wstring result(path);
     CoTaskMemFree(path);
     return result;
@@ -339,7 +342,7 @@ int wmain(int argc, wchar_t**) {
         if (!slash)
             fail(L"Source directory", ERROR_BAD_PATHNAME);
         *slash = 0;
-        Paths paths{exe, folder(FOLDERID_Desktop), folder(FOLDERID_Programs)};
+        Paths paths{exe, folder(FOLDERID_UserProgramFiles), folder(FOLDERID_Programs)};
         deploy(paths, HKEY_CURRENT_USER);
         SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, paths.shortcut.c_str(), nullptr);
         std::wprintf(L"Installed %ls\nStart menu shortcut %ls\n", paths.app.c_str(),

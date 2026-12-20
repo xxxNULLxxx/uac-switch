@@ -1,6 +1,7 @@
 #pragma once
 namespace id {
 inline constexpr wchar_t Name[] = L"UAC Switch";
+inline constexpr wchar_t Version[] = L"1.1.0";
 inline constexpr wchar_t AppID[] = L"Local.UACSwitch.Desktop";
 inline constexpr wchar_t Host[] = L"UACSwitch.Host.v1";
 inline constexpr wchar_t PrefKey[] = L"Software\\UAC Switch";

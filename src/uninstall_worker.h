@@ -144,7 +144,7 @@ void launchWorker(const Paths& paths) {
     if (!parent || !ready)
         fail(path);
     const std::array<HANDLE, 4> handles{parent.h, original.h, copy.h, ready.h};
-    auto child = startProcess(path, handleArgs(handles), paths.desktop, handles);
+    auto child = startProcess(path, handleArgs(handles), paths.installRoot, handles);
     AllowSetForegroundWindow(child.pid);
     HANDLE wait[]{ready.h, child.process.h};
     DWORD result = WaitForMultipleObjects(ARRAYSIZE(wait), wait, FALSE, 20000);

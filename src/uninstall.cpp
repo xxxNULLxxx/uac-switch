@@ -27,7 +27,7 @@ using Microsoft::WRL::ComPtr;
 using std::wstring;
 constexpr wchar_t title[] = L"Uninstall UAC Switch";
 constexpr wchar_t mismatch[] = L"The item does not match this installation. It was left in place.";
-constexpr wchar_t unsafe[] = L"Run Uninstall UAC Switch.exe from the UAC Switch folder on your desktop.";
+constexpr wchar_t unsafe[] = L"To remove UAC Switch, open Installed apps and choose Uninstall.";
 constexpr DWORD pathSize = 32768;
 
 struct Error {
@@ -62,8 +62,8 @@ struct Handle {
 };
 
 struct Paths {
-    wstring desktop, programs, pinned, temp;
-    wstring directory = desktop + L"\\UAC Switch";
+    wstring installRoot, programs, pinned, temp;
+    wstring directory = installRoot + L"\\" + id::Name;
     wstring app = directory + L"\\UAC Switch.exe";
     wstring self = directory + L"\\Uninstall UAC Switch.exe";
     wstring shortcut = programs + L"\\UAC Switch.lnk";
@@ -476,7 +476,7 @@ int confirmAndRemove(const Paths& paths, Handle& original) {
                                         {closeApp, requestUnpin, manualUnpin});
         prompt(L"UAC Switch was removed",
                empty ? L"Your User Account Control setting is unchanged."
-                     : L"The desktop folder was kept because it contains other files. "
+                     : L"The installation folder was kept because it contains other files. "
                        L"Your User Account Control setting is unchanged.");
         return 0;
     } catch (const Error& error) {
@@ -500,7 +500,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR arguments, _I
         ~Apartment() { CoUninitialize(); }
     } apartment;
     try {
-        Paths paths{folder(FOLDERID_Desktop), folder(FOLDERID_Programs),
+        Paths paths{folder(FOLDERID_UserProgramFiles), folder(FOLDERID_Programs),
                     folder(FOLDERID_UserPinned, true), folder(FOLDERID_LocalAppData) + L"\\Temp"};
         auto image = processImage(GetCurrentProcess());
         if (equal(image, paths.self)) {
