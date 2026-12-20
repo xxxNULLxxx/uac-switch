@@ -1,0 +1,16 @@
+/build*/
+/out/
+/.vs/
+/.cache/
+/CMakeUserPresets.json
+/compile_commands.json
+*.user
+*.exe
+*.pdb
+*.obj
+*.res
+*.ilk
+*.hiv*
+*.log
+Thumbs.db
+Desktop.ini
